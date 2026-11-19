@@ -1,0 +1,81 @@
+plugins {
+  id "java-library"
+  id "maven-publish"
+  id "signing"
+}
+
+group = "com.inversoft"
+version = "4.4.0"
+
+java {
+  toolchain {
+    languageVersion = JavaLanguageVersion.of(25)
+  }
+  withSourcesJar()
+  withJavadocJar()
+}
+
+dependencies {
+  api libs.jackson.annotations
+  api libs.jackson.core
+  api libs.jackson.databind
+  api libs.jackson5
+
+  testImplementation libs.testng
+}
+
+// avoid error: package sun.security.util is not visible errors (SSLTools uses it)
+tasks.withType(JavaCompile).configureEach {
+  options.compilerArgs += ["-XDignore.symbol.file", "--add-exports", "java.base/sun.security.util=ALL-UNNAMED"]
+}
+
+tasks.named("test") {
+  useTestNG()
+  jvmArgs "--add-exports", "java.base/sun.security.util=ALL-UNNAMED"
+
+  // Like Savant's TestNG plugin, only run classes named *Test.
+  filter {
+    includeTestsMatching "*Test"
+  }
+}
+
+tasks.withType(Javadoc).configureEach {
+  options.addStringOption("Xdoclint:none", "-quiet")
+  options.addMultilineStringsOption("-add-exports").setValue(["java.base/sun.security.util=ALL-UNNAMED"])
+}
+
+publishing {
+  publications {
+    mavenJava(MavenPublication) {
+      from components.java
+      pom {
+        licenses {
+          license {
+            name = "ApacheV2_0"
+            url = "https://www.apache.org/licenses/LICENSE-2.0"
+          }
+        }
+      }
+    }
+  }
+  repositories {
+    maven {
+      url = gradle.codeArtifactUrl
+      credentials {
+        username = "aws"
+        password = gradle.codeArtifactToken.get()
+      }
+    }
+  }
+}
+
+// Published artifacts must be signed with a local gpg key. The key name is personal config: set
+// signing.gnupg.keyName=<fingerprint> in ~/.gradle/gradle.properties (never in this repo) and unlock the key in gpg-agent first.
+// Signing is only required for a remote publish; build, test and publishToMavenLocal work without a key configured.
+signing {
+  setRequired { gradle.taskGraph.allTasks.any { it instanceof PublishToMavenRepository } }
+  if (project.hasProperty("signing.gnupg.keyName")) {
+    useGpgCmd()
+  }
+  sign publishing.publications.mavenJava
+}
