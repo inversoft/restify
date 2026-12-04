@@ -1,0 +1,85 @@
+name: test
+
+on:
+  pull_request:
+
+# Means only 1 build at a time can run for the source branch of this PR, and cancel existing if there are any
+concurrency:
+  # means is_pr ? pr_source_branch : branch_being_built
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  test:
+    name: Test run
+    runs-on: inversoft-standard
+    defaults:
+      run:
+        shell: /usr/bin/bash -l -e -o pipefail {0}
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: aws-auth
+        uses: fusionauth-eng/actions/aws-auth@v1
+        with:
+          aws-region: us-west-2
+          environment: svc
+
+      - name: setup CodeArtifact token
+        run: |
+          CODEARTIFACT_AUTH_TOKEN="$(aws codeartifact get-authorization-token --domain fusionauth-svc --domain-owner 752443094709 --region us-west-2 --query authorizationToken --output text)"
+          echo "::add-mask::${CODEARTIFACT_AUTH_TOKEN}"
+          echo "CODEARTIFACT_AUTH_TOKEN=${CODEARTIFACT_AUTH_TOKEN}" >> $GITHUB_ENV
+
+      - name: cleanup big image stuff
+        run: |
+          echo "Removing fusionauth-developer stuff to ensure it does not interfere with a Mise run"
+          remove_paths=(
+          "/home/runner/.pyenv"
+          "/home/runner/.rbenv"
+          "/home/runner/dev/bin/dotnet"
+          "/home/runner/dev/bin/go"
+          "/home/runner/dev/bin/gofmt"
+          "/home/runner/dev/bin/node"
+          "/home/runner/dev/bin/npm"
+          "/home/runner/dev/bin/npx"
+          )
+          
+          for entry in "${remove_paths[@]}"; do
+            echo "Removing $entry"
+            rm -rf "$entry"
+          done
+          
+          echo "Removing all Java symlinks in /home/runner/dev/bin"
+          cd /home/runner/dev/bin
+          ls -l | grep /home/runner/dev/java | awk '{print $9}' | xargs rm -v
+          echo "Removing mvn and mvnDebug from /home/runner/dev/bi"
+          rm -v mvn mvnDebug
+          
+          # Cleanup stale shell references to JAVA_HOME/rbenv/pyenv init
+          if [[ -f ~/.bash_profile ]]; then
+            cp ~/.bash_profile ~/bash_tmp
+            sed -i '/JAVA_HOME/Id' ~/.bash_profile
+            sed -i '/rbenv\|pyenv/Id' ~/.bash_profile
+            echo "Removed java, rebenv, and pyenv settings from ~/.bash_profile. file diff for reference"
+            diff ~/bash_tmp ~/.bash_profile || true
+            rm ~/bash_tmp
+          fi
+
+      - name: setup mise
+        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+
+      - name: run tests
+        run: gradle test
+
+      - name: publish markdown test report
+        if: success() || failure()
+        run: |
+          if [ -f build/reports/tests/test/test_report.md ]; then
+            cat build/reports/tests/test/test_report.md >> $GITHUB_STEP_SUMMARY
+          fi

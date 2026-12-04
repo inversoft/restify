@@ -10,3 +10,4 @@ src/main/csharp/lib
 *.userprefs
 target
 .savant/cache
+.gradle
