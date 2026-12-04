@@ -13,23 +13,21 @@ Inversoft's REST Client. A simple REST Client to make life simpler when calling 
 </dependency>
 ```
 
-### Building with Savant
+### Building with Gradle
 
-**Note:** This project uses the Savant build tool. To compile using using Savant, follow these instructions:
+This project uses Gradle on Java 25. [Mise](https://mise.jdx.dev/) installs the pinned Gradle and JDK from `mise.toml`, so there is no Gradle wrapper:
 
 ```bash
-$ mkdir ~/savant
-$ cd ~/savant
-$ wget http://savant.inversoft.org/org/savantbuild/savant-core/1.0.0/savant-1.0.0.tar.gz
-$ tar xvfz savant-1.0.0.tar.gz
-$ ln -s ./savant-1.0.0 current
-$ export PATH=$PATH:~/savant/current/bin/
+$ mise install
+$ mise exec -- gradle build
 ```
 
-Then, perform an integration build of the project by running:
-```bash
-$ sb int
-```
+Or run `gradle` directly in a shell where Mise is active.
 
-For more information, checkout [savantbuild.org](http://savantbuild.org/).
+Dependencies resolve from AWS CodeArtifact (the `fusionauth-svc` domain). The build fetches a token with the `aws` CLI, running `aws sso login` when needed, or uses `CODEARTIFACT_AUTH_TOKEN` if it is set. To use a profile other than `fusionauth-svc`, set `codeArtifactProfile` in your own `~/.gradle/gradle.properties`.
 
+Run the tests with `gradle test`. To publish a local build to `~/.m2`, run `gradle publishToMavenLocal`.
+
+### Releasing
+
+The version lives in the `VERSION` file. To release, bump `VERSION`, merge it, then push a tag equal to the new version (for example `4.4.1`). The `publish` workflow signs the artifacts and publishes them to CodeArtifact.
