@@ -20,7 +20,7 @@ concurrency:
 jobs:
   publish:
     name: Publish to CodeArtifact
-    runs-on: inversoft-standard
+    runs-on: inversoft-minimal
     defaults:
       run:
         shell: /usr/bin/bash -l -e -o pipefail {0}
@@ -72,43 +72,15 @@ jobs:
           signing.gnupg.passphrase=${PRIV_KEY_PASSWORD}
           EOF
 
-      - name: cleanup big image stuff
-        run: |
-          echo "Removing fusionauth-developer stuff to ensure it does not interfere with a Mise run"
-          remove_paths=(
-          "/home/runner/.pyenv"
-          "/home/runner/.rbenv"
-          "/home/runner/dev/bin/dotnet"
-          "/home/runner/dev/bin/go"
-          "/home/runner/dev/bin/gofmt"
-          "/home/runner/dev/bin/node"
-          "/home/runner/dev/bin/npm"
-          "/home/runner/dev/bin/npx"
-          )
-          
-          for entry in "${remove_paths[@]}"; do
-            echo "Removing $entry"
-            rm -rf "$entry"
-          done
-          
-          echo "Removing all Java symlinks in /home/runner/dev/bin"
-          cd /home/runner/dev/bin
-          ls -l | grep /home/runner/dev/java | awk '{print $9}' | xargs rm -v
-          echo "Removing mvn and mvnDebug from /home/runner/dev/bi"
-          rm -v mvn mvnDebug
-          
-          # Cleanup stale shell references to JAVA_HOME/rbenv/pyenv init
-          if [[ -f ~/.bash_profile ]]; then
-            cp ~/.bash_profile ~/bash_tmp
-            sed -i '/JAVA_HOME/Id' ~/.bash_profile
-            sed -i '/rbenv\|pyenv/Id' ~/.bash_profile
-            echo "Removed java, rebenv, and pyenv settings from ~/.bash_profile. file diff for reference"
-            diff ~/bash_tmp ~/.bash_profile || true
-            rm ~/bash_tmp
-          fi
+      - name: handle mise cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/mise
+          key: mise-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/mise.toml', '**/.mise.toml', '**/mise.*.toml', '**/.mise.*.toml', '**/mise.lock', '**/.mise.lock', '**/mise.*.lock', '**/.tool-versions') }}
 
-      - name: setup mise
-        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+      - name: mise install
+        run: |
+          mise install --locked
 
       - name: build, test and publish
         run: |
