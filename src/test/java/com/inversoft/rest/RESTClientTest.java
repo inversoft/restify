@@ -1028,7 +1028,8 @@ public class RESTClientTest {
   }
 
   private static class TestHandler implements HttpHandler {
-    public int count;
+    // Read by the test thread while the server thread updates it
+    public volatile int count;
 
     private String contentType;
 
@@ -1080,11 +1081,13 @@ public class RESTClientTest {
 
     @Override
     public void handle(HttpExchange httpExchange) throws IOException {
+      // Count the request before responding; the client can return, and the test check count, as soon as the response is sent
+      int requestIndex = count++;
       int currentResponseCode;
       String currentResponse;
       if (responseCodes != null) {
         // Sequence mode for retry testing
-        int index = Math.min(count, responseCodes.length - 1);
+        int index = Math.min(requestIndex, responseCodes.length - 1);
         currentResponseCode = responseCodes[index];
         currentResponse = responses[index];
       } else {
@@ -1161,8 +1164,6 @@ public class RESTClientTest {
         }
         httpExchange.getResponseBody().close();
       }
-
-      count++;
     }
 
     public void reset() {
