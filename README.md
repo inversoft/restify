@@ -24,10 +24,10 @@ $ mise exec -- gradle build
 
 Or run `gradle` directly in a shell where Mise is active.
 
-Dependencies resolve from AWS CodeArtifact (the `fusionauth-svc` domain). The build fetches a token with the `aws` CLI, running `aws sso login` when needed, or uses `CODEARTIFACT_AUTH_TOKEN` if it is set. To use a profile other than `fusionauth-svc`, set `codeArtifactProfile` in your own `~/.gradle/gradle.properties`.
+Dependencies resolve from Maven Central, so the build needs no AWS access.
 
 Run the tests with `gradle test`. To publish a local build to `~/.m2`, run `gradle publishToMavenLocal`.
 
 ### Releasing
 
-The version lives in the `VERSION` file. To release, bump `VERSION`, merge it, then push a tag equal to the new version (for example `4.4.1`). The `publish` workflow signs the artifacts and publishes them to CodeArtifact.
+The version lives in the `VERSION` file. To release, bump `VERSION`, merge it, then push a tag equal to the new version (for example `4.4.1`). The `publish` workflow signs the artifacts and publishes them to Maven Central with JReleaser. A release on Maven Central is permanent.

@@ -1,7 +1,6 @@
 name: publish
 
-# Pushing a tag publishes that version of restify to CodeArtifact (fusionauth-svc/fusionauth).
-# The tag must equal the contents of VERSION.
+# Pushing a tag publishes that version of restify to Maven Central with JReleaser. The tag must equal the contents of VERSION.
 
 on:
   push:
@@ -9,6 +8,7 @@ on:
       - '**'
 
 permissions:
+  # Exchanged for AWS credentials (OIDC) to read the platform/maven secret
   id-token: write
   contents: read
 
@@ -19,8 +19,8 @@ concurrency:
 
 jobs:
   publish:
-    name: Publish to CodeArtifact
-    runs-on: inversoft-minimal
+    name: Publish to Maven Central
+    runs-on: ubuntu-latest
     defaults:
       run:
         shell: /usr/bin/bash -l -e -o pipefail {0}
@@ -37,23 +37,25 @@ jobs:
             exit 1
           fi
 
-      - name: aws-auth
-        uses: fusionauth-eng/actions/aws-auth@v1
+      - name: set aws credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
+          role-to-assume: arn:aws:iam::752443094709:role/gha-inversoft-restify
+          role-session-name: aws-auth-action
           aws-region: us-west-2
-          environment: svc
 
-      - name: setup CodeArtifact token
+      # PRIV_KEY_B64, PRIV_KEY_PASSWORD, CENTRAL_USERNAME and CENTRAL_PASSWORD
+      - name: get secret
         run: |
-          CODEARTIFACT_AUTH_TOKEN="$(aws codeartifact get-authorization-token --domain fusionauth-svc --domain-owner 752443094709 --region us-west-2 --query authorizationToken --output text)"
-          echo "::add-mask::${CODEARTIFACT_AUTH_TOKEN}"
-          echo "CODEARTIFACT_AUTH_TOKEN=${CODEARTIFACT_AUTH_TOKEN}" >> $GITHUB_ENV
-
-      - name: get signing secret
-        uses: fusionauth-eng/actions/aws-secrets-to-env-vars@v1
-        with:
-          aws-region: us-west-2
-          secret-name: platform/maven
+          while IFS=$'\t' read -r key value; do
+            echo "::add-mask::${value}"
+            echo "${key}=${value}" >> $GITHUB_ENV
+          done < <(aws secretsmanager get-secret-value \
+            --region us-west-2 \
+            --secret-id platform/maven \
+            --query SecretString \
+            --output text | \
+            jq -r 'to_entries[] | [.key, .value] | @tsv')
 
       - name: import gpg key
         run: |
@@ -61,8 +63,8 @@ jobs:
           echo "${PRIV_KEY_PASSWORD}" | gpg --batch --yes --passphrase-fd 0 --import /tmp/key.asc
           rm /tmp/key.asc
 
-      # Gradle signs with the local gpg; with a passphrase set it runs gpg in loopback pinentry mode, so no gpg.conf is needed
-      - name: configure gradle signing
+      # The same Gradle properties a developer sets in ~/.gradle/gradle.properties to release by hand
+      - name: configure gradle signing and central portal credentials
         run: |
           GRADLE_HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}"
           mkdir -p "${GRADLE_HOME_DIR}"
@@ -70,19 +72,22 @@ jobs:
           cat << EOF >> "${GRADLE_HOME_DIR}/gradle.properties"
           signing.gnupg.keyName=FusionAuth Platform Team
           signing.gnupg.passphrase=${PRIV_KEY_PASSWORD}
+          centralUsername=${CENTRAL_USERNAME}
+          centralPassword=${CENTRAL_PASSWORD}
           EOF
 
-      - name: handle mise cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.local/share/mise
-          key: mise-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/mise.toml', '**/.mise.toml', '**/mise.*.toml', '**/.mise.*.toml', '**/mise.lock', '**/.mise.lock', '**/mise.*.lock', '**/.tool-versions') }}
-
-      - name: mise install
-        run: |
-          mise install --locked
+      # Installs Java and Gradle from mise.toml
+      - name: setup mise
+        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
 
       - name: build, test and publish
         run: |
           gradle --version
-          gradle build publish
+          gradle clean build publish jreleaserDeploy -Prelease
+
+      - name: capture jreleaser output
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() || failure() # always run even if the previous step fails
+        with:
+          name: jreleaser
+          path: build/jreleaser/

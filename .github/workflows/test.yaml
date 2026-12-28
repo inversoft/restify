@@ -1,7 +1,13 @@
 name: test
 
 on:
+  push:
+    branches: [ main ]
   pull_request:
+    branches: [ main ]
+
+  # Allows you to run this workflow manually from the Actions tab
+  workflow_dispatch:
 
 # Means only 1 build at a time can run for the source branch of this PR, and cancel existing if there are any
 concurrency:
@@ -10,13 +16,12 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  id-token: write
   contents: read
 
 jobs:
-  test:
+  build_and_test:
     name: Test run
-    runs-on: inversoft-minimal
+    runs-on: ubuntu-latest
     defaults:
       run:
         shell: /usr/bin/bash -l -e -o pipefail {0}
@@ -24,34 +29,27 @@ jobs:
       - name: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: aws-auth
-        uses: fusionauth-eng/actions/aws-auth@v1
-        with:
-          aws-region: us-west-2
-          environment: svc
+      # Installs Java and Gradle from mise.toml
+      - name: setup mise
+        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
 
-      - name: setup CodeArtifact token
+      - name: build and test
         run: |
-          CODEARTIFACT_AUTH_TOKEN="$(aws codeartifact get-authorization-token --domain fusionauth-svc --domain-owner 752443094709 --region us-west-2 --query authorizationToken --output text)"
-          echo "::add-mask::${CODEARTIFACT_AUTH_TOKEN}"
-          echo "CODEARTIFACT_AUTH_TOKEN=${CODEARTIFACT_AUTH_TOKEN}" >> $GITHUB_ENV
-
-      - name: handle mise cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.local/share/mise
-          key: mise-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/mise.toml', '**/.mise.toml', '**/mise.*.toml', '**/.mise.*.toml', '**/mise.lock', '**/.mise.lock', '**/mise.*.lock', '**/.tool-versions') }}
-
-      - name: mise install
-        run: |
-          mise install --locked
-
-      - name: run tests
-        run: gradle test
+          gradle --version
+          gradle build
 
       - name: publish markdown test report
-        if: success() || failure()
+        if: success() || failure() # always run even if the previous step fails
         run: |
+          # Will append the markdown from our TestNG reporter to the GitHub Step Summary Page
+          # see https://github.blog/news-insights/product-news/supercharging-github-actions-with-job-summaries/
           if [ -f build/reports/tests/test/test_report.md ]; then
             cat build/reports/tests/test/test_report.md >> $GITHUB_STEP_SUMMARY
           fi
+
+      - name: capture test reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() || failure() # always run even if the previous step fails
+        with:
+          name: test_reports
+          path: build/reports/tests/

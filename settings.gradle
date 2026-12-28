@@ -1,16 +1,19 @@
-apply from: "gradle/codeArtifactTokenFetcher.groovy"
+pluginManagement {
+  repositories {
+    // The JReleaser plugin is only published to the Gradle Plugin Portal
+    gradlePluginPortal()
+  }
+}
 
+// This library is public, so it builds from public repositories only (no AWS access needed), like fusionauth-jwt
 dependencyResolutionManagement {
   repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
   repositories {
-    maven {
-      url = gradle.codeArtifactMavenCentralUrl
-      gradle.codeArtifactCredentials(it)
-    }
-    // Internal libraries (com.inversoft, io.fusionauth, org.primeframework) are published to this repository
-    maven {
-      url = gradle.codeArtifactPublishUrl
-      gradle.codeArtifactCredentials(it)
+    mavenCentral()
+    mavenLocal {
+      mavenContent {
+        snapshotsOnly()
+      }
     }
   }
 }
