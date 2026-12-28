@@ -11,3 +11,4 @@ src/main/csharp/lib
 target
 .savant/cache
 .gradle
+.idea/workspace.xml
