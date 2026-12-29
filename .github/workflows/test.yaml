@@ -1,0 +1,55 @@
+name: test
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+  # Allows you to run this workflow manually from the Actions tab
+  workflow_dispatch:
+
+# Means only 1 build at a time can run for the source branch of this PR, and cancel existing if there are any
+concurrency:
+  # means is_pr ? pr_source_branch : branch_being_built
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build_and_test:
+    name: Test run
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: /usr/bin/bash -l -e -o pipefail {0}
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Installs Java and Gradle from mise.toml
+      - name: setup mise
+        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+
+      - name: build and test
+        run: |
+          gradle --version
+          gradle build
+
+      - name: publish markdown test report
+        if: success() || failure() # always run even if the previous step fails
+        run: |
+          # Will append the markdown from our TestNG reporter to the GitHub Step Summary Page
+          # see https://github.blog/news-insights/product-news/supercharging-github-actions-with-job-summaries/
+          if [ -f build/reports/tests/test/test_report.md ]; then
+            cat build/reports/tests/test/test_report.md >> $GITHUB_STEP_SUMMARY
+          fi
+
+      - name: capture test reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() || failure() # always run even if the previous step fails
+        with:
+          name: test_reports
+          path: build/reports/tests/

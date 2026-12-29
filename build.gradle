@@ -1,0 +1,177 @@
+plugins {
+  id "java-library"
+  id "maven-publish"
+  alias(libs.plugins.jreleaser)
+}
+
+group = "com.inversoft"
+// Append -SNAPSHOT to version unless we are releasing
+def release = providers.gradleProperty("release").isPresent()
+version = file("VERSION").text.trim() + (release ? "" : "-SNAPSHOT")
+
+java {
+  // No toolchain, so the JDK that mise.toml pins (the one running Gradle) compiles the code
+  sourceCompatibility = JavaVersion.VERSION_25
+  withSourcesJar()
+  withJavadocJar()
+}
+
+dependencies {
+  api libs.jackson.annotations
+  api libs.jackson.core
+  api libs.jackson.databind
+  api libs.jackson5
+
+  testImplementation libs.testng
+  testRuntimeOnly libs.testng.markdown.formatter
+}
+
+// avoid error: package sun.security.util is not visible errors (SSLTools uses it)
+tasks.withType(JavaCompile).configureEach {
+  options.compilerArgs += ["-XDignore.symbol.file", "--add-exports", "java.base/sun.security.util=ALL-UNNAMED"]
+}
+
+// In CI only, print TestNG progress (a percentage every 5%) from testng-markdown-formatter's reporter
+def ciProgress = System.getenv("CI") == "true"
+
+tasks.named("test") {
+  useTestNG {
+    // Writes test_report.md to build/reports/tests/test for the GitHub Actions job summary
+    listeners << "io.fusionauth.util.testng.reporters.JavaTestNGMarkdownReporter"
+    if (ciProgress) {
+      listeners << "io.fusionauth.util.testng.reporters.JavaTestNGProgressReporter"
+    }
+  }
+  jvmArgs "--add-exports", "java.base/sun.security.util=ALL-UNNAMED"
+  if (ciProgress) {
+    // Gradle captures test output; let only the progress lines through
+    def progressLogger = logger
+    addTestOutputListener({ descriptor, event ->
+      if (event.message ==~ /(?s)\d+% - .*/) {
+        progressLogger.lifecycle(event.message.trim())
+      }
+    } as TestOutputListener)
+  }
+  // The markdown reporter appends to an existing report, so start each run with a clean one
+  doFirst {
+    delete layout.buildDirectory.file("reports/tests/test/test_report.md")
+  }
+}
+
+tasks.withType(Javadoc).configureEach {
+  options.addStringOption("Xdoclint:none", "-quiet")
+  options.addMultilineStringsOption("-add-exports").setValue(["java.base/sun.security.util=ALL-UNNAMED"])
+}
+
+// This public library is released to Maven Central with JReleaser, like fusionauth-jwt. Pushing a tag equal to VERSION runs the
+// publish workflow (.github/workflows/publish.yaml), which does the same as releasing by hand:
+//
+// set centralUsername and centralPassword (a Central Portal user token), signing.gnupg.keyName and, unless the key is unlocked in
+// gpg-agent, signing.gnupg.passphrase in your own ~/.gradle/gradle.properties -- never in this repo -- and run
+//
+//   gradle clean publish jreleaserDeploy -Prelease
+//
+// `publish` stages the artifacts in build/staging-deploy; `jreleaserDeploy` signs and uploads them to the Central Portal. A release
+// on Central is permanent. To upload without publishing, so you can publish from the Central Portal (Deployments), set
+// JRELEASER_MAVENCENTRAL_STAGE=UPLOAD.
+publishing {
+  publications {
+    mavenJava(MavenPublication) {
+      from components.java
+      pom {
+        // Maven Central requires name, description, url, license, developers and scm
+        name = "Inversoft Java 8 REST Client"
+        description = "The Java 8 REST Client used in our commercial REST Client libraries such as the FusionAuth Java Client and our Java 8 Chef Client called Barista"
+        url = "https://github.com/inversoft/restify"
+        licenses {
+          license {
+            name = "Apache-2.0"
+            url = "https://www.apache.org/licenses/LICENSE-2.0"
+            distribution = "repo"
+          }
+        }
+        developers {
+          developer {
+            name = "Brian Pontarelli"
+            email = "brian@inversoft.com"
+            organization = "Inversoft"
+            organizationUrl = "https://www.inversoft.com"
+          }
+          developer {
+            name = "Daniel DeGroff"
+            email = "daniel@inversoft.com"
+            organization = "Inversoft"
+            organizationUrl = "https://www.inversoft.com"
+          }
+        }
+        scm {
+          connection = "scm:git:ssh://github.com:inversoft/restify"
+          url = "https://github.com/inversoft/restify"
+        }
+      }
+    }
+  }
+  repositories {
+    maven {
+      // JReleaser picks the artifacts up from here
+      name = "staging"
+      url = layout.buildDirectory.dir("staging-deploy")
+    }
+  }
+}
+
+tasks.named("publishMavenJavaPublicationToStagingRepository") {
+  doFirst {
+    delete layout.buildDirectory.dir("staging-deploy")
+  }
+}
+
+jreleaser {
+  gitRootSearch = true
+
+  project {
+    description = "The Java REST Client used in our commercial REST Client libraries such as the FusionAuth Java Client"
+    inceptionYear = "2015"
+    authors = ["Inversoft"]
+    license = "Apache-2.0"
+    links {
+      homepage = "https://github.com/inversoft/restify"
+    }
+  }
+
+  // Artifacts are signed with the local gpg command. The key is personal config: set signing.gnupg.keyName and
+  // signing.gnupg.passphrase in ~/.gradle/gradle.properties (never in this repo; the publish workflow writes them in CI). When unset,
+  // JReleaser falls back to JRELEASER_GPG_KEYNAME and JRELEASER_GPG_PASSPHRASE.
+  signing {
+    active = "ALWAYS"
+    armored = true
+    mode = "COMMAND"
+    passphrase = providers.gradleProperty("signing.gnupg.passphrase").orNull
+    command {
+      keyName = providers.gradleProperty("signing.gnupg.keyName").orNull
+    }
+  }
+
+  deploy {
+    maven {
+      mavenCentral {
+        sonatype {
+          active = "ALWAYS"
+          // From ~/.gradle/gradle.properties; when unset, JReleaser falls back to JRELEASER_MAVENCENTRAL_USERNAME and _TOKEN
+          username = providers.gradleProperty("centralUsername").orNull
+          password = providers.gradleProperty("centralPassword").orNull
+          url = "https://central.sonatype.com/api/v1/publisher"
+          stagingRepository("build/staging-deploy")
+          applyMavenCentralRules = true
+        }
+      }
+    }
+  }
+}
+
+// Only release builds can be staged and deployed. Fail before anything runs rather than after the build and tests.
+gradle.taskGraph.whenReady { graph ->
+  if (!release && graph.allTasks.any { it instanceof PublishToMavenRepository || it.name == "jreleaserDeploy" }) {
+    throw new GradleException("Publishing requires -Prelease. Use publishToMavenLocal for a local ${version} build.")
+  }
+}
